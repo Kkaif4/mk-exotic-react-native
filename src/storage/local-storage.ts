@@ -13,6 +13,46 @@ const KEYS = {
 // In-memory fallback if AsyncStorage is unavailable (e.g. Node.js unit tests)
 const memoryStore: Record<string, string> = {};
 
+let isRestoringFromDisk = false;
+let hasCheckedDiskRestore = false;
+
+async function checkAndRestoreFromDiskBackup(storage: NativeAppStorage): Promise<void> {
+  if (hasCheckedDiskRestore || isRestoringFromDisk) return;
+  hasCheckedDiskRestore = true;
+
+  if (typeof window !== 'undefined' && (window as any).electronAPI?.loadDiskBackup) {
+    try {
+      const res = await (window as any).electronAPI.loadDiskBackup();
+      if (res?.success && res.data) {
+        const raw = await getItem(KEYS.BILLS);
+        const existingBills = raw ? JSON.parse(raw) : [];
+        if (existingBills.length === 0) {
+          isRestoringFromDisk = true;
+          await storage.importJSON(res.data, true);
+          isRestoringFromDisk = false;
+        }
+      }
+    } catch {}
+  }
+}
+
+let mirrorDebounceTimer: any = null;
+function scheduleDiskMirror(storage: NativeAppStorage): void {
+  if (isRestoringFromDisk) return;
+  if (typeof window === 'undefined' || !(window as any).electronAPI?.saveDiskBackup) return;
+
+  if (mirrorDebounceTimer) {
+    clearTimeout(mirrorDebounceTimer);
+  }
+
+  mirrorDebounceTimer = setTimeout(async () => {
+    try {
+      const packet = await storage.exportJSON();
+      await (window as any).electronAPI.saveDiskBackup(JSON.stringify(packet, null, 2));
+    } catch {}
+  }, 150);
+}
+
 async function getItem(key: string): Promise<string | null> {
   try {
     const AsyncStorage = require('@react-native-async-storage/async-storage').default;
@@ -62,6 +102,9 @@ export class NativeAppStorage implements IAppStorage {
   }
 
   async getBills(): Promise<Bill[]> {
+    if (!hasCheckedDiskRestore) {
+      await checkAndRestoreFromDiskBackup(this);
+    }
     const raw = await getItem(KEYS.BILLS);
     const bills: Bill[] = raw ? JSON.parse(raw) : [];
     return bills.sort(
@@ -73,6 +116,7 @@ export class NativeAppStorage implements IAppStorage {
 
   async saveBills(bills: Bill[]): Promise<void> {
     await setItem(KEYS.BILLS, JSON.stringify(bills));
+    scheduleDiskMirror(this);
   }
 
   async addBill(billData: Omit<Bill, 'id' | 'createdAt' | 'updatedAt'>): Promise<Bill> {
@@ -123,6 +167,7 @@ export class NativeAppStorage implements IAppStorage {
 
   async saveSettlements(settlements: MonthlySettlement[]): Promise<void> {
     await setItem(KEYS.SETTLEMENTS, JSON.stringify(settlements));
+    scheduleDiskMirror(this);
   }
 
   async toggleSettlement(entityName: string, monthStr: string): Promise<MonthlySettlement> {
@@ -198,6 +243,7 @@ export class NativeAppStorage implements IAppStorage {
 
   async saveVendors(vendors: Vendor[]): Promise<void> {
     await setItem(KEYS.VENDORS, JSON.stringify(vendors));
+    scheduleDiskMirror(this);
   }
 
   async addVendor(vendorData: Omit<Vendor, 'id' | 'createdAt' | 'updatedAt'>): Promise<Vendor> {
@@ -238,6 +284,7 @@ export class NativeAppStorage implements IAppStorage {
 
   async saveVendorPayments(payments: VendorPayment[]): Promise<void> {
     await setItem(KEYS.PAYMENTS, JSON.stringify(payments));
+    scheduleDiskMirror(this);
   }
 
   async addVendorPayment(
@@ -281,7 +328,10 @@ export class NativeAppStorage implements IAppStorage {
     };
   }
 
-  async importJSON(jsonString: string): Promise<{ success: boolean; error?: string }> {
+  async importJSON(
+    jsonString: string,
+    skipDiskMirror = false
+  ): Promise<{ success: boolean; error?: string }> {
     try {
       const data = JSON.parse(jsonString);
       const validation = validateSyncPayload(data);
@@ -313,6 +363,10 @@ export class NativeAppStorage implements IAppStorage {
         this.saveVendorPayments(merged.vendorPayments),
       ]);
 
+      if (!skipDiskMirror) {
+        scheduleDiskMirror(this);
+      }
+
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message || 'JSON Parse error' };
@@ -323,6 +377,19 @@ export class NativeAppStorage implements IAppStorage {
     for (const key of Object.values(KEYS)) {
       await removeItem(key);
       delete memoryStore[key];
+    }
+    if (typeof window !== 'undefined' && (window as any).electronAPI?.saveDiskBackup) {
+      try {
+        const emptyPacket = {
+          deviceId: 'device_cleared',
+          timestamp: new Date().toISOString(),
+          bills: [],
+          settlements: [],
+          vendors: [],
+          vendorPayments: [],
+        };
+        await (window as any).electronAPI.saveDiskBackup(JSON.stringify(emptyPacket, null, 2));
+      } catch {}
     }
   }
 }

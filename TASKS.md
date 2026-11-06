@@ -160,4 +160,26 @@
   - Standalone unpacked folder archive: `MK-Exotic-Fruits-Folder.zip` updated in root directory.
 - [x] All 6 test suites with 28 tests passing cleanly with 100% green.
 
+## Phase 17: Native Custom Protocol Scheme, Permanent Storage Persistence & Dual-Layer Disk Mirror
+- [x] Eliminated Embedded HTTP Server: Removed `http.createServer` and random port binding (`port: 0`) from `electron-main.js`, completely eliminating TCP sockets.
+- [x] Zero Windows Security/Firewall Alerts: Because no network socket is opened, Windows Defender Firewall never displays security alerts or network block popups.
+- [x] Native Privileged Custom Scheme (`app://mk-exotic`):
+  - Registered `app` as a privileged scheme before `app.whenReady()` with `standard`, `secure`, `corsEnabled`, and `supportFetchAPI`.
+  - Implemented `protocol.handle('app', ...)` with native `net.fetch(url.pathToFileURL(...))` reading directly from compiled `dist/` or ASAR archives.
+  - Web Origin is now frozen permanently to `app://mk-exotic` across every run (no port drift -> zero data loss).
+- [x] Persistent UserData Directory: Set explicit `app.setPath('userData', path.join(app.getPath('appData'), 'MK Exotic Fruits'))` so Chromium's LevelDB storage profile survives app moves, extractions, and temp folder cleans.
+- [x] Dual-Layer Redundancy (Physical Disk Mirror):
+  - Added `electron-preload.js` with secure `window.electronAPI` bridge via `contextBridge`.
+  - Implemented automatic physical disk mirror (`%APPDATA%\MK Exotic Fruits\database_backup.json`) updated asynchronously whenever bills, vendors, settlements, or payments are saved or imported.
+  - Implemented auto-recovery: if `localStorage` is ever empty on desktop startup, data is automatically restored from the physical disk mirror.
+- [x] Multi-Process Headless Verification:
+  - Verified cross-process persistence (Process 1 writes, Process 2 reads).
+  - Verified external wipe simulation (wiped `localStorage`, auto-recovered from disk backup).
+  - Full app mount verified under `app://` scheme with splash screen and react mounting.
+- [x] Production Desktop Executables Rebuilt:
+  - `MK-Exotic-Fruits.exe` (173MB) in root directory.
+  - `MK-Exotic-Fruits-Folder.zip` (261MB) in root directory.
+- [x] All 6 test suites with 28 tests passing cleanly with 100% green.
+
+
 

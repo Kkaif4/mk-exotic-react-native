@@ -1,10 +1,34 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, protocol, net, ipcMain } = require('electron');
 const path = require('path');
-const http = require('http');
+const url = require('url');
 const fs = require('fs');
 
+const SCHEME = 'app';
+
+// 1. Explicitly anchor persistent userData path before app.ready
+const appDataPath = path.join(app.getPath('appData'), 'MK Exotic Fruits');
+if (!fs.existsSync(appDataPath)) {
+  try {
+    fs.mkdirSync(appDataPath, { recursive: true });
+  } catch {}
+}
+app.setPath('userData', appDataPath);
+
+// 2. Register privileged custom scheme before app.ready
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      allowServiceWorkers: true,
+    },
+  },
+]);
+
 let mainWindow = null;
-let localServer = null;
 
 // Single instance lock to prevent duplicate ghost processes in Task Manager
 const gotTheLock = app.requestSingleInstanceLock();
@@ -21,77 +45,6 @@ if (!gotTheLock) {
       createWindow();
     }
   });
-
-  function startEmbeddedServer(distDir) {
-    return new Promise((resolve, reject) => {
-      const mimeTypes = {
-        '.html': 'text/html; charset=utf-8',
-        '.js': 'application/javascript; charset=utf-8',
-        '.css': 'text/css; charset=utf-8',
-        '.json': 'application/json',
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.gif': 'image/gif',
-        '.svg': 'image/svg+xml',
-        '.ico': 'image/x-icon',
-        '.ttf': 'font/ttf',
-        '.woff': 'font/woff',
-        '.woff2': 'font/woff2',
-      };
-
-      const server = http.createServer((req, res) => {
-        try {
-          let reqPath = decodeURIComponent(req.url.split('?')[0]);
-          if (reqPath === '/' || reqPath === '') reqPath = '/index.html';
-          const cleanRel = reqPath.replace(/^[/\\]+/, '').replace(/^(\.\.[\/\\])+/, '');
-          const filePath = path.join(distDir, cleanRel);
-
-          fs.stat(filePath, (err, stats) => {
-            if (err || !stats.isFile()) {
-              // SPA Fallback to index.html for clean routing
-              const indexPath = path.join(distDir, 'index.html');
-              fs.readFile(indexPath, (indexErr, data) => {
-                if (indexErr) {
-                  res.writeHead(404);
-                  res.end('Not Found');
-                } else {
-                  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-                  res.end(data);
-                }
-              });
-              return;
-            }
-
-            const ext = path.extname(filePath).toLowerCase();
-            const contentType = mimeTypes[ext] || 'application/octet-stream';
-            fs.readFile(filePath, (readErr, data) => {
-              if (readErr) {
-                res.writeHead(500);
-                res.end('Read Error');
-              } else {
-                res.writeHead(200, {
-                  'Content-Type': contentType,
-                  'Cache-Control': 'no-cache',
-                });
-                res.end(data);
-              }
-            });
-          });
-        } catch {
-          res.writeHead(500);
-          res.end('Internal Server Error');
-        }
-      });
-
-      server.listen(0, '127.0.0.1', () => {
-        resolve({ server, port: server.address().port });
-      });
-
-      server.on('error', (err) => {
-        reject(err);
-      });
-    });
-  }
 
   async function createWindow() {
     const iconPath = path.join(__dirname, 'assets', 'icon.ico');
@@ -110,18 +63,14 @@ if (!gotTheLock) {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: false,
+        preload: path.join(__dirname, 'electron-preload.js'),
       },
     });
 
-    const distDir = path.join(__dirname, 'dist');
-
     try {
-      const { server, port } = await startEmbeddedServer(distDir);
-      localServer = server;
-      await mainWindow.loadURL(`http://127.0.0.1:${port}/index.html`);
+      await mainWindow.loadURL(`${SCHEME}://mk-exotic/index.html`);
     } catch (err) {
-      console.error('Server start failed, falling back to loadFile:', err);
-      await mainWindow.loadFile(path.join(distDir, 'index.html'));
+      console.error('Failed to load custom protocol URL:', err);
     }
 
     mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -143,19 +92,65 @@ if (!gotTheLock) {
   }
 
   app.whenReady().then(async () => {
+    const distDir = path.join(__dirname, 'dist');
+
+    // Handle custom protocol 'app://'
+    protocol.handle(SCHEME, (request) => {
+      try {
+        const reqUrl = new URL(request.url);
+        let pathname = decodeURIComponent(reqUrl.pathname);
+        if (!pathname || pathname === '/' || pathname === '') {
+          pathname = '/index.html';
+        }
+        const cleanRel = pathname.replace(/^[/\\]+/, '').replace(/^(\.\.[\/\\])+/, '');
+        const filePath = path.join(distDir, cleanRel);
+
+        if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          return net.fetch(url.pathToFileURL(filePath).toString());
+        } else {
+          const indexPath = path.join(distDir, 'index.html');
+          return net.fetch(url.pathToFileURL(indexPath).toString());
+        }
+      } catch (err) {
+        console.error('[Protocol Handle Error]', err);
+        const indexPath = path.join(distDir, 'index.html');
+        return net.fetch(url.pathToFileURL(indexPath).toString());
+      }
+    });
+
+    // Dual-layer IPC handlers for physical disk backup mirror
+    const backupFilePath = path.join(app.getPath('userData'), 'database_backup.json');
+
+    ipcMain.handle('save-disk-backup', async (event, dataString) => {
+      try {
+        const tmpPath = backupFilePath + '.tmp';
+        await fs.promises.writeFile(tmpPath, dataString, 'utf-8');
+        await fs.promises.rename(tmpPath, backupFilePath);
+        return { success: true };
+      } catch (err) {
+        console.error('Failed to save disk backup:', err);
+        return { success: false, error: err.message };
+      }
+    });
+
+    ipcMain.handle('load-disk-backup', async () => {
+      try {
+        if (fs.existsSync(backupFilePath)) {
+          const data = await fs.promises.readFile(backupFilePath, 'utf-8');
+          return { success: true, data };
+        }
+        return { success: false, error: 'No disk backup found' };
+      } catch (err) {
+        console.error('Failed to load disk backup:', err);
+        return { success: false, error: err.message };
+      }
+    });
+
     await createWindow();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
-  });
-
-  app.on('before-quit', () => {
-    if (localServer) {
-      try {
-        localServer.close();
-      } catch {}
-    }
   });
 
   app.on('window-all-closed', () => {

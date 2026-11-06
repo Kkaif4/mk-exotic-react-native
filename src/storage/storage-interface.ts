@@ -22,6 +22,6 @@ export interface IAppStorage {
   deleteVendorPayment(id: string): Promise<void>;
 
   exportJSON(): Promise<SyncPacket>;
-  importJSON(jsonString: string): Promise<{ success: boolean; error?: string }>;
+  importJSON(jsonString: string, skipDiskMirror?: boolean): Promise<{ success: boolean; error?: string }>;
   clearAll(): Promise<void>;
 }
