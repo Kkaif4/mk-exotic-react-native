@@ -63,3 +63,18 @@ export function confirmDelete(
     onConfirm,
   });
 }
+
+/**
+ * Displays a user-visible warning/error popup when an operation fails.
+ */
+export function showErrorAlert(title: string, message: string, details?: string): void {
+  showWarningPopup({
+    title,
+    message,
+    details,
+    confirmText: 'OK',
+    cancelText: 'Dismiss',
+    variant: 'warning',
+    onConfirm: () => {},
+  });
+}

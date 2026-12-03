@@ -17,6 +17,7 @@ import { VendorLedgerTimeline } from '../components/vendor/VendorLedgerTimeline'
 import { PaymentModal } from '../components/forms/PaymentModal';
 import { formatINR } from '../core/math';
 import { generateVendorLifetimeAuditPDF } from '../core/pdf';
+import { showErrorAlert } from '../core/confirm';
 import { colors } from '../core/theme';
 
 interface VendorDetailScreenProps {
@@ -51,13 +52,14 @@ export function VendorDetailScreen({
   const [timelineFilter, setTimelineFilter] = useState<'all' | 'bills' | 'payments'>('all');
 
   const displayedTimeline = useMemo(() => {
+    const ascending = [...auditTimeline].reverse();
     if (timelineFilter === 'bills') {
-      return auditTimeline.filter((item) => item.type === 'bill');
+      return ascending.filter((item) => item.type === 'bill');
     }
     if (timelineFilter === 'payments') {
-      return auditTimeline.filter((item) => item.type === 'payment');
+      return ascending.filter((item) => item.type === 'payment');
     }
-    return auditTimeline;
+    return ascending;
   }, [auditTimeline, timelineFilter]);
 
   const handleSaveVendorInfo = async () => {
@@ -79,8 +81,13 @@ export function VendorDetailScreen({
         financialSummary.remainingDue,
         auditTimeline
       );
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to export vendor PDF:', err);
+      showErrorAlert(
+        'PDF Export Failed',
+        'Could not generate the vendor lifetime audit PDF.',
+        err?.message || String(err)
+      );
     } finally {
       setIsDownloadingPDF(false);
     }
@@ -251,6 +258,7 @@ export function VendorDetailScreen({
           <Button
             title={isDownloadingPDF ? 'Exporting PDF...' : 'Download Statement (PDF)'}
             variant="secondary"
+            disabled={isDownloadingPDF}
             icon={<Feather name="file-text" size={14} color={colors.textPrimary} />}
             onPress={handleDownloadPDF}
             style={styles.pdfBtn}

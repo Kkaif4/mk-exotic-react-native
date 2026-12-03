@@ -15,6 +15,17 @@ import {
 import { toCents, fromCents, sumMoney, subtractMoney } from './math';
 
 /**
+ * Deterministic ascending chronological comparator for bills (oldest first).
+ */
+export function compareBillsAscending(a: Bill, b: Bill): number {
+  return (
+    (a.date || '').localeCompare(b.date || '') ||
+    (a.createdAt || '').localeCompare(b.createdAt || '') ||
+    (a.id || '').localeCompare(b.id || '')
+  );
+}
+
+/**
  * Calculates lifetime financial position for a specific vendor.
  * INVARIANT: Vendors have NO month filter. Calculations are 100% lifetime cumulative.
  */
@@ -27,11 +38,13 @@ export function calculateVendorFinancials(
   const normName = (vendorName || '').trim().toLowerCase();
 
   // Strict isolation: Only purchase bills matching this vendor ID or normalized name
-  const vendorBills = allBills.filter((b) => {
-    if (b.type !== 'purchase') return false; // Strictly purchases
-    if (b.vendorId && b.vendorId === vendorId) return true;
-    return b.entityName.trim().toLowerCase() === normName;
-  });
+  const vendorBills = allBills
+    .filter((b) => {
+      if (b.type !== 'purchase') return false; // Strictly purchases
+      if (b.vendorId && b.vendorId === vendorId) return true;
+      return b.entityName.trim().toLowerCase() === normName;
+    })
+    .sort(compareBillsAscending);
 
   // Strict isolation: Only payments matching this vendor ID
   const vendorPayments = allPayments.filter((p) => p.vendorId === vendorId);
@@ -175,11 +188,7 @@ export function calculateCustomerMonthSummary(
         b.entityName.trim().toLowerCase() === normName &&
         b.date.startsWith(monthStr)
     )
-    .sort(
-      (a, b) =>
-        b.date.localeCompare(a.date) ||
-        (b.createdAt || '').localeCompare(a.createdAt || '')
-    );
+    .sort(compareBillsAscending);
 
   const totalDue = sumMoney(customerBills.map((b) => b.amount));
 

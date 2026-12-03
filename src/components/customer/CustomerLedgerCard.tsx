@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { Card } from '../common/Card';
@@ -8,7 +8,7 @@ import { CustomerMonthSummary } from '../../core/types';
 import { formatINR } from '../../core/math';
 import { generateCustomerMonthlyPDF } from '../../core/pdf';
 import { colors } from '../../core/theme';
-import { confirmDelete } from '../../core/confirm';
+import { confirmDelete, showErrorAlert } from '../../core/confirm';
 
 interface CustomerLedgerCardProps {
   summary: CustomerMonthSummary;
@@ -22,17 +22,26 @@ export const CustomerLedgerCard = React.memo(function CustomerLedgerCard({
   onDeleteBill,
 }: CustomerLedgerCardProps) {
   const isPaid = summary.status === 'PAID';
+  const [isDownloadingPDF, setIsDownloadingPDF] = useState(false);
 
   const handleDownloadPDF = async () => {
     try {
+      setIsDownloadingPDF(true);
       await generateCustomerMonthlyPDF(
         summary.customerName,
         summary.monthStr,
         summary.bills,
         summary.status
       );
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to generate customer PDF:', err);
+      showErrorAlert(
+        'PDF Export Failed',
+        'Could not generate the customer PDF statement.',
+        err?.message || String(err)
+      );
+    } finally {
+      setIsDownloadingPDF(false);
     }
   };
 
@@ -94,8 +103,9 @@ export const CustomerLedgerCard = React.memo(function CustomerLedgerCard({
 
         <View style={styles.actionsRow}>
           <Button
-            title="PDF Statement"
+            title={isDownloadingPDF ? 'Exporting...' : 'PDF Statement'}
             variant="secondary"
+            disabled={isDownloadingPDF}
             icon={<Feather name="file-text" size={13} color={colors.textPrimary} />}
             onPress={handleDownloadPDF}
             style={styles.pdfBtn}

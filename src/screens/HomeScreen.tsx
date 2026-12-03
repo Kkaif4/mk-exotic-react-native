@@ -30,7 +30,7 @@ import {
 } from "../core/ledger";
 import { formatINR, sumMoney } from "../core/math";
 import { defaultStorage } from "../storage/local-storage";
-import { showWarningPopup } from "../core/confirm";
+import { showWarningPopup, showErrorAlert } from "../core/confirm";
 import { Card } from "../components/common/Card";
 import { Button } from "../components/common/Button";
 import {
@@ -237,14 +237,23 @@ export function HomeScreen({
         payments,
       );
 
-      await generateVendorLifetimeAuditPDF(
-        summary.vendorName,
-        targetVendor?.contactNumber,
-        summary.totalPurchases,
-        summary.totalPaid,
-        summary.remainingDue,
-        timeline,
-      );
+      try {
+        await generateVendorLifetimeAuditPDF(
+          summary.vendorName,
+          targetVendor?.contactNumber,
+          summary.totalPurchases,
+          summary.totalPaid,
+          summary.remainingDue,
+          timeline,
+        );
+      } catch (err: any) {
+        console.error("Failed to export vendor PDF:", err);
+        showErrorAlert(
+          "PDF Export Failed",
+          "Could not generate the vendor lifetime audit PDF.",
+          err?.message || String(err),
+        );
+      }
     },
     [vendorSummaries, vendors, bills, payments],
   );

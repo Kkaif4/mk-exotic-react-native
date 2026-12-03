@@ -4,6 +4,7 @@
  */
 
 import { Bill, MonthlySettlement, Vendor, VendorPayment } from './types';
+import { compareBillsAscending } from './ledger';
 
 export interface MergeResult {
   bills: Bill[];
@@ -57,7 +58,7 @@ export function mergeAllSyncData(
   }
 ): MergeResult {
   const mergedBills = mergeRecordsLWW(local.bills || [], incoming.bills || []).sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    compareBillsAscending
   );
 
   const mergedSettlements = mergeRecordsLWW(

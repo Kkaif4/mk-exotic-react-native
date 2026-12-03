@@ -1,6 +1,7 @@
 import { IAppStorage } from './storage-interface';
 import { Bill, MonthlySettlement, Vendor, VendorPayment, SyncPacket } from '../core/types';
 import { mergeAllSyncData, validateSyncPayload } from '../core/sync';
+import { compareBillsAscending } from '../core/ledger';
 
 const KEYS = {
   DEVICE_ID: '@mk_exotic_device_id',
@@ -107,11 +108,7 @@ export class NativeAppStorage implements IAppStorage {
     }
     const raw = await getItem(KEYS.BILLS);
     const bills: Bill[] = raw ? JSON.parse(raw) : [];
-    return bills.sort(
-      (a, b) =>
-        b.date.localeCompare(a.date) ||
-        (b.createdAt || '').localeCompare(a.createdAt || '')
-    );
+    return bills.sort(compareBillsAscending);
   }
 
   async saveBills(bills: Bill[]): Promise<void> {
@@ -149,7 +146,7 @@ export class NativeAppStorage implements IAppStorage {
       createdAt: now,
       updatedAt: now,
     };
-    bills.unshift(newBill);
+    bills.push(newBill);
     await this.saveBills(bills);
     return newBill;
   }

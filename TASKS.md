@@ -181,5 +181,21 @@
   - `MK-Exotic-Fruits-Folder.zip` (261MB) in root directory.
 - [x] All 6 test suites with 28 tests passing cleanly with 100% green.
 
+## Phase 18: Ascending Bill Ordering Everywhere & Production PDF Export Fix
+- [x] Fixed PDF Chunk Loading Failure (`Error: Requiring unknown module "386"`):
+  - Imported `@expo/metro-runtime` in `index.js` so `global.__loadBundleAsync` is initialized in exported production builds.
+  - Switched `src/core/pdf.ts` from dynamic `await import('jspdf')` to static `import { jsPDF } from 'jspdf'` so `jsPDF` bundles cleanly into the main bundle.
+  - Refactored shared PDF header/table-header helpers, added page-break guards before summary total rows, and used fixed-point `sumMoney` in `src/core/pdf.ts`.
+  - Added user-visible error popups (`showErrorAlert`) and loading state in `CustomerLedgerCard.tsx`, `VendorDetailScreen.tsx`, and `HomeScreen.tsx`.
+- [x] Ascending Chronological Bill Ordering Everywhere:
+  - Added shared `compareBillsAscending` helper in `src/core/ledger.ts` (oldest date & timestamp first).
+  - Updated `getBills()` in `src/storage/local-storage.ts`, `calculateCustomerMonthSummary()` and `calculateVendorFinancials()` in `src/core/ledger.ts`, `generateCustomerMonthlyPDF()` in `src/core/pdf.ts`, `mergeAllSyncData()` in `src/core/sync.ts`, and `displayedTimeline` in `src/screens/VendorDetailScreen.tsx` to display bills in ascending order.
+- [x] Automated & Headless Electron Verification:
+  - Added `__tests__/pdf-and-ordering.test.ts`; all 7 test suites (31 tests) pass cleanly and `npm run typecheck` reports 0 errors.
+  - Verified both Customer (`MK_Zara_Market_*.pdf`) and Vendor (`MK_Vendor_Mango_Co_Audit.pdf`) PDF downloads and ascending UI ordering in headless Electron.
+- [x] Replaced Root Build Artifacts (Moved, Not Copied):
+  - Moved generated `.exe` and `.zip` directly to project root as `MK-Exotic-Fruits.exe` and `MK-Exotic-Fruits-Folder.zip`.
+
+
 
 

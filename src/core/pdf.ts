@@ -4,7 +4,10 @@
  * Clean, high-legibility black & white / grayscale accounting format with precise typography.
  */
 
+import { jsPDF } from 'jspdf';
 import { Bill, VendorAuditItem } from './types';
+import { sumMoney } from './math';
+import { compareBillsAscending } from './ledger';
 
 // Palette constants: simple, high-contrast, professional
 const BLACK: [number, number, number] = [20, 20, 20];
@@ -14,6 +17,13 @@ const LIGHT_BORDER: [number, number, number] = [220, 224, 230];
 const WHITE: [number, number, number] = [255, 255, 255];
 const ROW_GRAY: [number, number, number] = [245, 247, 250]; // Alternating gray row background
 const HEADER_BG: [number, number, number] = [35, 45, 58];   // Dark slate/navy table header
+
+const PW = 210;
+const PH = 297;
+const M = 20; // 20mm margin
+const CW = PW - M * 2;
+const ROW_H = 8;
+const HDR_H = 9;
 
 const fmtMonth = (m: string) => {
   const [y, mo] = m.split('-');
@@ -37,28 +47,8 @@ const fmtDate = (d: string) => {
   return d;
 };
 
-/**
- * Generates an industrial A4 Customer Monthly Statement PDF matching sample_pdf.ts format
- */
-export async function generateCustomerMonthlyPDF(
-  customerName: string,
-  monthStr: string,
-  bills: Bill[],
-  settlementStatus: 'PAID' | 'UNPAID'
-): Promise<void> {
-  const { jsPDF } = await import('jspdf');
-
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const PW = 210;
-  const PH = 297;
-  const M = 20; // 20mm margin
-  const CW = PW - M * 2;
-
+function drawDocumentHeader(doc: jsPDF, documentTitle: string): number {
   let y = M;
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // HEADER — company name, contact, date, rule, document title
-  // ═══════════════════════════════════════════════════════════════════════════
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(20);
@@ -83,31 +73,83 @@ export async function generateCustomerMonthlyPDF(
 
   y += 20;
 
-  // Thin rule
   doc.setDrawColor(...BLACK);
   doc.setLineWidth(0.6);
   doc.line(M, y, PW - M, y);
 
   y += 6;
 
-  // Document title
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(...DARK);
-  doc.text('CUSTOMER MONTHLY STATEMENT', M, y);
+  doc.text(documentTitle, M, y);
 
-  y += 8;
+  return y + 8;
+}
+
+interface TableColumnHeader {
+  label: string;
+  x: number;
+  align?: 'left' | 'right';
+}
+
+function drawTableHeader(doc: jsPDF, y: number, columns: TableColumnHeader[]): number {
+  doc.setFillColor(...HEADER_BG);
+  doc.rect(M, y, CW, HDR_H, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...WHITE);
+
+  for (const col of columns) {
+    if (col.align === 'right') {
+      doc.text(col.label, col.x, y + 6, { align: 'right' });
+    } else {
+      doc.text(col.label, col.x, y + 6);
+    }
+  }
+
+  return y + HDR_H;
+}
+
+function advancePageWithHeader(
+  doc: jsPDF,
+  y: number,
+  pageNum: number,
+  columns: TableColumnHeader[],
+  drawTopBorder = true
+): { y: number; pageNum: number } {
+  if (drawTopBorder) {
+    doc.setDrawColor(...DARK);
+    doc.setLineWidth(0.4);
+    doc.line(M, y, PW - M, y);
+  }
+
+  renderFooter(doc, PW, PH, M, pageNum);
+  doc.addPage();
+  const nextY = drawTableHeader(doc, M, columns);
+  return { y: nextY, pageNum: pageNum + 1 };
+}
+
+/**
+ * Generates an industrial A4 Customer Monthly Statement PDF matching sample_pdf.ts format.
+ * Lists bills in ascending chronological order (oldest first).
+ */
+export async function generateCustomerMonthlyPDF(
+  customerName: string,
+  monthStr: string,
+  bills: Bill[],
+  settlementStatus: 'PAID' | 'UNPAID'
+): Promise<void> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  let y = drawDocumentHeader(doc, 'CUSTOMER MONTHLY STATEMENT');
 
   // ═══════════════════════════════════════════════════════════════════════════
   // INFO BLOCK — customer name, period, status, total
   // ═══════════════════════════════════════════════════════════════════════════
 
-  const sortedBills = [...bills].sort(
-    (a, b) =>
-      b.date.localeCompare(a.date) ||
-      (b.createdAt || '').localeCompare(a.createdAt || '')
-  );
-  const total = sortedBills.reduce((s, b) => s + b.amount, 0);
+  const sortedBills = [...bills].sort(compareBillsAscending);
+  const total = sumMoney(sortedBills.map((b) => b.amount));
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -154,7 +196,7 @@ export async function generateCustomerMonthlyPDF(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(...BLACK);
-  doc.text(String(bills.length), M + 22, y);
+  doc.text(String(sortedBills.length), M + 22, y);
 
   y += 10;
 
@@ -167,27 +209,19 @@ export async function generateCustomerMonthlyPDF(
   const COL_BILL = M + 46;
   const COL_AMT = PW - M - 3; // right-aligned
 
-  const ROW_H = 8;
-  const HDR_H = 9;
+  const columns: TableColumnHeader[] = [
+    { label: '#', x: COL_NO },
+    { label: 'Date', x: COL_DATE },
+    { label: 'Bill Number', x: COL_BILL },
+    { label: 'Amount (INR)', x: COL_AMT, align: 'right' },
+  ];
 
   // Outer box top line
   doc.setDrawColor(...DARK);
   doc.setLineWidth(0.4);
   doc.line(M, y, PW - M, y);
 
-  // Header row
-  doc.setFillColor(...HEADER_BG);
-  doc.rect(M, y, CW, HDR_H, 'F');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(...WHITE);
-  doc.text('#', COL_NO, y + 6);
-  doc.text('Date', COL_DATE, y + 6);
-  doc.text('Bill Number', COL_BILL, y + 6);
-  doc.text('Amount (INR)', COL_AMT, y + 6, { align: 'right' });
-
-  y += HDR_H;
+  y = drawTableHeader(doc, y, columns);
 
   let pageNum = 1;
 
@@ -199,45 +233,18 @@ export async function generateCustomerMonthlyPDF(
     y += 12;
   } else {
     sortedBills.forEach((bill, i) => {
-      // Page break check
       if (y > PH - 45) {
-        doc.setDrawColor(...DARK);
-        doc.setLineWidth(0.4);
-        doc.line(M, y, PW - M, y);
-
-        renderFooter(doc, PW, PH, M, pageNum);
-        pageNum++;
-
-        doc.addPage();
-        y = M;
-
-        // Redraw table header on new page
-        doc.setFillColor(...HEADER_BG);
-        doc.rect(M, y, CW, HDR_H, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8);
-        doc.setTextColor(...WHITE);
-        doc.text('#', COL_NO, y + 6);
-        doc.text('Date', COL_DATE, y + 6);
-        doc.text('Bill Number', COL_BILL, y + 6);
-        doc.text('Amount (INR)', COL_AMT, y + 6, { align: 'right' });
-        y += HDR_H;
+        const next = advancePageWithHeader(doc, y, pageNum, columns);
+        y = next.y;
+        pageNum = next.pageNum;
       }
 
-      // Alternating row background: Gray and White
-      if (i % 2 === 0) {
-        doc.setFillColor(...ROW_GRAY);
-      } else {
-        doc.setFillColor(...WHITE);
-      }
+      doc.setFillColor(...(i % 2 === 0 ? ROW_GRAY : WHITE));
       doc.rect(M, y, CW, ROW_H, 'F');
 
-      // Thin horizontal dividing line under row
       doc.setDrawColor(...LIGHT_BORDER);
       doc.setLineWidth(0.2);
       doc.line(M, y + ROW_H, PW - M, y + ROW_H);
-
-      // Left/right vertical borders
       doc.line(M, y, M, y + ROW_H);
       doc.line(PW - M, y, PW - M, y + ROW_H);
 
@@ -254,11 +261,17 @@ export async function generateCustomerMonthlyPDF(
     });
   }
 
+  // Ensure total row never collides with footer
+  if (y > PH - 35) {
+    const next = advancePageWithHeader(doc, y, pageNum, columns);
+    y = next.y;
+    pageNum = next.pageNum;
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
   // TOTAL ROW
   // ═══════════════════════════════════════════════════════════════════════════
 
-  // Top border (thick)
   doc.setDrawColor(...BLACK);
   doc.setLineWidth(0.6);
   doc.line(M, y, PW - M, y);
@@ -273,18 +286,12 @@ export async function generateCustomerMonthlyPDF(
 
   y += 8;
 
-  // Bottom border (double line)
   doc.setLineWidth(0.6);
   doc.line(M, y, PW - M, y);
   doc.setLineWidth(0.3);
   doc.line(M, y + 1.2, PW - M, y + 1.2);
 
-  // Render footer on final page
   renderFooter(doc, PW, PH, M, pageNum);
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // SAVE
-  // ═══════════════════════════════════════════════════════════════════════════
 
   const safeName = customerName.replace(/[^a-zA-Z0-9]/g, '_');
   const filename = `MK_${safeName}_${monthStr}.pdf`;
@@ -292,7 +299,8 @@ export async function generateCustomerMonthlyPDF(
 }
 
 /**
- * Generates an industrial A4 Vendor Lifetime Audit PDF matching sample_pdf.ts format
+ * Generates an industrial A4 Vendor Lifetime Audit PDF matching sample_pdf.ts format.
+ * Lists entries in ascending chronological order (oldest first).
  */
 export async function generateVendorLifetimeAuditPDF(
   vendorName: string,
@@ -302,57 +310,8 @@ export async function generateVendorLifetimeAuditPDF(
   remainingDue: number,
   auditTimeline: VendorAuditItem[]
 ): Promise<void> {
-  const { jsPDF } = await import('jspdf');
-
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const PW = 210;
-  const PH = 297;
-  const M = 20; // 20mm margin
-  const CW = PW - M * 2;
-
-  let y = M;
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // HEADER — company name, contact, date, rule, document title
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(20);
-  doc.setTextColor(...BLACK);
-  doc.text('MK EXOTIC FRUITS', M, y + 6);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(...GREY);
-  doc.text('Merchant and Supplier', M, y + 11);
-  doc.text('Contact: +917095952746, +919912100889', M, y + 15);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(...GREY);
-  doc.text(
-    `Date: ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`,
-    PW - M,
-    y + 3,
-    { align: 'right' }
-  );
-
-  y += 20;
-
-  // Thin rule
-  doc.setDrawColor(...BLACK);
-  doc.setLineWidth(0.6);
-  doc.line(M, y, PW - M, y);
-
-  y += 6;
-
-  // Document title
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(...DARK);
-  doc.text('VENDOR LIFETIME AUDIT STATEMENT', M, y);
-
-  y += 8;
+  let y = drawDocumentHeader(doc, 'VENDOR LIFETIME AUDIT STATEMENT');
 
   // ═══════════════════════════════════════════════════════════════════════════
   // INFO BLOCK — vendor name, contact, audit type
@@ -402,29 +361,21 @@ export async function generateVendorLifetimeAuditPDF(
   const COL_CREDIT = PW - M - 30; // Paid (-)
   const COL_BAL = PW - M - 3;     // Running Due
 
-  const ROW_H = 8;
-  const HDR_H = 9;
+  const columns: TableColumnHeader[] = [
+    { label: '#', x: COL_NO },
+    { label: 'Date', x: COL_DATE },
+    { label: 'Description / Ref', x: COL_DESC },
+    { label: 'Purchase (+)', x: COL_DEBIT, align: 'right' },
+    { label: 'Paid (-)', x: COL_CREDIT, align: 'right' },
+    { label: 'Running Due', x: COL_BAL, align: 'right' },
+  ];
 
   // Outer box top line
   doc.setDrawColor(...DARK);
   doc.setLineWidth(0.4);
   doc.line(M, y, PW - M, y);
 
-  // Header row
-  doc.setFillColor(...HEADER_BG);
-  doc.rect(M, y, CW, HDR_H, 'F');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(...WHITE);
-  doc.text('#', COL_NO, y + 6);
-  doc.text('Date', COL_DATE, y + 6);
-  doc.text('Description / Ref', COL_DESC, y + 6);
-  doc.text('Purchase (+)', COL_DEBIT, y + 6, { align: 'right' });
-  doc.text('Paid (-)', COL_CREDIT, y + 6, { align: 'right' });
-  doc.text('Running Due', COL_BAL, y + 6, { align: 'right' });
-
-  y += HDR_H;
+  y = drawTableHeader(doc, y, columns);
 
   // Chronological order: Oldest first for continuous audit history
   const chronological = [...auditTimeline].reverse();
@@ -439,47 +390,18 @@ export async function generateVendorLifetimeAuditPDF(
     y += 12;
   } else {
     chronological.forEach((item, i) => {
-      // Page break check
       if (y > PH - 45) {
-        doc.setDrawColor(...DARK);
-        doc.setLineWidth(0.4);
-        doc.line(M, y, PW - M, y);
-
-        renderFooter(doc, PW, PH, M, pageNum);
-        pageNum++;
-
-        doc.addPage();
-        y = M;
-
-        // Redraw table header
-        doc.setFillColor(...HEADER_BG);
-        doc.rect(M, y, CW, HDR_H, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8);
-        doc.setTextColor(...WHITE);
-        doc.text('#', COL_NO, y + 6);
-        doc.text('Date', COL_DATE, y + 6);
-        doc.text('Description / Ref', COL_DESC, y + 6);
-        doc.text('Purchase (+)', COL_DEBIT, y + 6, { align: 'right' });
-        doc.text('Paid (-)', COL_CREDIT, y + 6, { align: 'right' });
-        doc.text('Running Due', COL_BAL, y + 6, { align: 'right' });
-        y += HDR_H;
+        const next = advancePageWithHeader(doc, y, pageNum, columns);
+        y = next.y;
+        pageNum = next.pageNum;
       }
 
-      // Alternating row background: Gray and White
-      if (i % 2 === 0) {
-        doc.setFillColor(...ROW_GRAY);
-      } else {
-        doc.setFillColor(...WHITE);
-      }
+      doc.setFillColor(...(i % 2 === 0 ? ROW_GRAY : WHITE));
       doc.rect(M, y, CW, ROW_H, 'F');
 
-      // Thin horizontal dividing line under row
       doc.setDrawColor(...LIGHT_BORDER);
       doc.setLineWidth(0.2);
       doc.line(M, y + ROW_H, PW - M, y + ROW_H);
-
-      // Left/right vertical borders
       doc.line(M, y, M, y + ROW_H);
       doc.line(PW - M, y, PW - M, y + ROW_H);
 
@@ -491,17 +413,8 @@ export async function generateVendorLifetimeAuditPDF(
       doc.text(fmtDate(item.date), COL_DATE, y + 5.5);
       doc.text(item.description.substring(0, 34), COL_DESC, y + 5.5);
 
-      if (item.debit > 0) {
-        doc.text(fmtCurrency(item.debit), COL_DEBIT, y + 5.5, { align: 'right' });
-      } else {
-        doc.text('-', COL_DEBIT, y + 5.5, { align: 'right' });
-      }
-
-      if (item.credit > 0) {
-        doc.text(fmtCurrency(item.credit), COL_CREDIT, y + 5.5, { align: 'right' });
-      } else {
-        doc.text('-', COL_CREDIT, y + 5.5, { align: 'right' });
-      }
+      doc.text(item.debit > 0 ? fmtCurrency(item.debit) : '-', COL_DEBIT, y + 5.5, { align: 'right' });
+      doc.text(item.credit > 0 ? fmtCurrency(item.credit) : '-', COL_CREDIT, y + 5.5, { align: 'right' });
 
       doc.setFont('helvetica', 'bold');
       doc.text(fmtCurrency(item.runningBalance), COL_BAL, y + 5.5, { align: 'right' });
@@ -510,11 +423,17 @@ export async function generateVendorLifetimeAuditPDF(
     });
   }
 
+  // Ensure total row never collides with footer
+  if (y > PH - 35) {
+    const next = advancePageWithHeader(doc, y, pageNum, columns);
+    y = next.y;
+    pageNum = next.pageNum;
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
   // TOTAL SUMMARY ROW
   // ═══════════════════════════════════════════════════════════════════════════
 
-  // Top border (thick)
   doc.setDrawColor(...BLACK);
   doc.setLineWidth(0.6);
   doc.line(M, y, PW - M, y);
@@ -531,18 +450,12 @@ export async function generateVendorLifetimeAuditPDF(
 
   y += 8;
 
-  // Bottom border (double line)
   doc.setLineWidth(0.6);
   doc.line(M, y, PW - M, y);
   doc.setLineWidth(0.3);
   doc.line(M, y + 1.2, PW - M, y + 1.2);
 
-  // Render footer on final page
   renderFooter(doc, PW, PH, M, pageNum);
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // SAVE
-  // ═══════════════════════════════════════════════════════════════════════════
 
   const safeName = vendorName.replace(/[^a-zA-Z0-9]/g, '_');
   const filename = `MK_Vendor_${safeName}_Audit.pdf`;
@@ -553,7 +466,7 @@ export async function generateVendorLifetimeAuditPDF(
  * Common standardized footer matching sample_pdf.ts
  */
 function renderFooter(
-  doc: any,
+  doc: jsPDF,
   PW: number,
   PH: number,
   M: number,
