@@ -139,13 +139,13 @@ export async function generateCustomerMonthlyPDF(
   customerName: string,
   monthStr: string,
   bills: Bill[],
-  settlementStatus: 'PAID' | 'UNPAID'
+  _settlementStatus?: 'PAID' | 'UNPAID'
 ): Promise<void> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   let y = drawDocumentHeader(doc, 'CUSTOMER MONTHLY STATEMENT');
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // INFO BLOCK — customer name, period, status, total
+  // INFO BLOCK — customer name, period, total
   // ═══════════════════════════════════════════════════════════════════════════
 
   const sortedBills = [...bills].sort(compareBillsAscending);
@@ -159,17 +159,6 @@ export async function generateCustomerMonthlyPDF(
   doc.setFontSize(11);
   doc.setTextColor(...BLACK);
   doc.text(customerName, M + 22, y);
-
-  // Status Badge on Right
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  if (settlementStatus === 'PAID') {
-    doc.setTextColor(30, 140, 60); // Green
-    doc.text('STATUS: FULLY SETTLED (PAID)', PW - M, y, { align: 'right' });
-  } else {
-    doc.setTextColor(200, 30, 30); // Red
-    doc.text('STATUS: UNPAID', PW - M, y, { align: 'right' });
-  }
 
   y += 6;
 
